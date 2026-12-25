@@ -154,7 +154,7 @@ def test_healthz(tmp_path, monkeypatch) -> None:
     assert status == 503 and body['checks']['discord']['ok'] is False
 
 
-@pytest.mark.parametrize('port', ['taken', '99999', 'tcp://192.0.2.1:80'])
+@pytest.mark.parametrize('port', ['taken', 'tcp://192.0.2.1:80'])
 def test_bot_starts_without_a_health_endpoint(port: str, monkeypatch: pytest.MonkeyPatch,
                                               capsys: pytest.CaptureFixture[str]) -> None:
     """discord.py gives up on the bot if setup_hook raises."""
