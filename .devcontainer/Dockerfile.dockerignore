@@ -1,0 +1,9 @@
+*
+
+!.devcontainer/apko.lock.json
+!.devcontainer/starship.toml
+!.python-version
+!aqua-checksums.json
+!aqua.yaml
+!pyproject.toml
+!uv.lock

@@ -1,0 +1,39 @@
+# Base of the production image: Chainguard's Wolfi packages, no Python of its
+# own (the interpreter comes from Bazel). bash and busybox (env) run the venv
+# launcher; libstdc++ and zlib are what wheels take from the system (numpy,
+# Pillow); tzdata makes TZ=<zone> work. Pillow loads fribidi if it is there, and
+# without it prints Arabic and Hebrew backwards and joined emoji in pieces.
+# After editing, or to take updates: tools/ci/refresh-wolfi-locks.sh
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - bash
+    - busybox
+    - ca-certificates-bundle
+    - fribidi
+    - glibc
+    - libstdc++
+    - tzdata
+    - wolfi-baselayout
+    - zlib
+
+accounts:
+  groups:
+    - groupname: frizzle
+      gid: 1000
+  users:
+    - username: frizzle
+      uid: 1000
+      gid: 1000
+      homedir: /home/frizzle
+      shell: /bin/bash
+
+environment:
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+
+archs:
+  - arm64
+  - amd64

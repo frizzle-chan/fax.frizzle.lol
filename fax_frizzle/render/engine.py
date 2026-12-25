@@ -2,6 +2,7 @@
 Image rendering engine for the fax service.
 """
 import math
+import os
 import sys
 from datetime import datetime
 from typing import List
@@ -12,10 +13,13 @@ from PIL import Image, ImageDraw, ImageFont
 from fax_frizzle.fax import Fax
 from fax_frizzle.render.wordwrap import wordwrap
 
+# By name, Pillow finds the font the image installs in /usr/share/fonts. Tests
+# (and machines without it) say where it is.
+_font = os.getenv('UNIFONTEX_PATH') or 'unifontex.ttf'
 _fsize = 16
-font_meta = ImageFont.truetype('unifontex.ttf', _fsize)
-font_body = ImageFont.truetype('unifontex.ttf', _fsize * 2)
-font_title = ImageFont.truetype('unifontex.ttf', _fsize * 2)
+font_meta = ImageFont.truetype(_font, _fsize)
+font_body = ImageFont.truetype(_font, _fsize * 2)
+font_title = ImageFont.truetype(_font, _fsize * 2)
 
 gr = 1.618  # Golden ratio
 
