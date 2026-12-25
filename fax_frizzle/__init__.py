@@ -1,15 +1,17 @@
+import os
 from datetime import datetime
 from io import BytesIO
 
 import arrow
 import discord
-from escpos.escpos import Escpos
+from escpos.printer import Network
 
-from fax_frizzle.faxes import convert_fax_to_preview, send_fax
+from fax_frizzle.faxes import convert_fax_to_preview, lock, send_fax
+from fax_frizzle.health import DEFAULT_HEALTH_PORT, HealthServer, PrinterCheck
 from fax_frizzle.util import is_owner
 
 
-def make_bot(printer: Escpos) -> discord.Client:
+def make_bot(printer: Network) -> discord.Client:
     intents = discord.Intents.default()
     intents.message_content = True
 
@@ -19,6 +21,13 @@ def make_bot(printer: Escpos) -> discord.Client:
                                                               private_channel=True)
     tree = discord.app_commands.CommandTree(client,
                                             allowed_contexts=allowed_contexts)
+    health = HealthServer(client,
+                          PrinterCheck(printer.host, printer.port, lock),
+                          port=os.getenv('HEALTH_PORT') or DEFAULT_HEALTH_PORT)
+
+    @client.event
+    async def setup_hook():
+        await health.start()
 
     @client.event
     async def on_ready():
@@ -80,6 +89,6 @@ def make_bot(printer: Escpos) -> discord.Client:
     return client
 
 
-def run(token: str, printer: Escpos) -> None:
+def run(token: str, printer: Network) -> None:
     bot = make_bot(printer)
     bot.run(token)

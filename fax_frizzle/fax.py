@@ -26,8 +26,8 @@ class Fax:
 
     @property
     def human_ts(self) -> str:
-        return arrow.get(self.ts)\
-            .to('local')\
+        # not arrow's to('local'): since 1.4 it uses today's UTC offset for every date
+        return arrow.get(self.ts.astimezone())\
             .format('ddd, MMM Do, YYYY h:mmA')
 
     @property

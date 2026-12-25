@@ -1,0 +1,12 @@
+#!/bin/bash
+# Lint, type-check and unit-test these tests themselves. Needs no image.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/.." # for .flake8 and .editorconfig
+run() { uv run --project "$here" --locked --group lint "$@"; }
+run flake8 e2e
+run isort --check --diff e2e
+run autopep8 --diff --exit-code --recursive --exclude .venv e2e
+cd "$here"
+run mypy .
+run pytest -p no:cacheprovider verify_live_test.py

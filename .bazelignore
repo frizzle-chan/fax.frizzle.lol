@@ -1,0 +1,7 @@
+.git
+.venv
+node_modules
+# A uv project of its own, checked by e2e/check.
+e2e
+# Git worktrees
+.claude

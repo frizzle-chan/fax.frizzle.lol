@@ -1,35 +1,167 @@
 name: Build and Push Docker Image
 
 on:
+  # No path filter: a required check that never runs blocks the pull request.
   pull_request:
-    paths:
-      - .github/workflows/docker-build-push.yaml
-      - Dockerfile
-      - .dockerignore
-      - poetry.lock
-      - pyproject.toml
-      - '**/*.py'
   push:
     branches:
       - main
       - docker-build
     tags:
       - 'v*'
-    paths:
-      - .github/workflows/docker-build-push.yaml
-      - Dockerfile
-      - .dockerignore
-      - poetry.lock
-      - pyproject.toml
-      - '**/*.py'
+    # What can't change the image, so that it isn't published (and deployed) again
+    paths-ignore:
+      - '**.md'
+      - .devcontainer/**
+      - .vscode/**
+      - e2e/**
+      - .github/dependabot.yml
+      - .github/workflows/wolfi-locks.yaml
   workflow_dispatch:
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+permissions:
+  contents: read
 
+defaults:
+  run:
+    shell: bash # with pipefail, unlike the default
+
+# test -> e2e -> build-and-push: what is pushed from main is deployed at once, so
+# nothing is pushed that hasn't printed a fax.
 jobs:
+  test:
+    # Without a name the checks would be "test (ubuntu-latest)" and so on, which
+    # branch rules that require "test" don't match.
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test
+            runner: ubuntu-latest
+          - name: test-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install bazel and uv (aqua.yaml)
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.7
+
+      - name: Cache Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          disk-cache: ${{ matrix.name }}
+          cache-save: ${{ github.event_name != 'pull_request' }}
+
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Build and test
+        run: bazel test --lockfile_mode=error //...
+
+      - name: Check the end-to-end tests themselves
+        run: e2e/check
+
+      # Both platforms' images come from the amd64 machine, as in build-and-push.
+      # Built elsewhere they work the same but aren't the same bytes: compiled
+      # Python files name Bazel's output directory, which names the machine's CPU.
+      - name: Build the image for arm64 and amd64
+        if: matrix.name == 'test'
+        run: |
+          for arch in amd64 arm64; do
+              mkdir -p "/tmp/image/$arch"
+              tools/ci/export-image.sh "$arch" fax.frizzle.lol:e2e "/tmp/image/$arch/image.tar" \
+                  --config=release --lockfile_mode=error | tee /tmp/image/digest
+          done
+
+      - name: Upload the amd64 image
+        if: matrix.name == 'test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-amd64
+          path: /tmp/image/amd64/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the arm64 image
+        if: matrix.name == 'test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-arm64
+          path: /tmp/image/arm64/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the digest
+        if: matrix.name == 'test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest
+          path: /tmp/image/digest
+          if-no-files-found: error
+          retention-days: 1
+
+  # The image against a fake Discord and a fake printer. Uses no secrets, so it
+  # works for forks too.
+  e2e:
+    name: e2e-${{ matrix.arch }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64 # what the bot is deployed on
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv (aqua.yaml)
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.7
+
+      - name: Download the image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: /tmp/image
+
+      - name: Load the image
+        run: docker load -i /tmp/image/image.tar
+
+      - name: Check the image's parts
+        run: tools/ci/smoke-image.sh fax.frizzle.lol:e2e
+
+      # For a pull request, github.sha is the merge commit, which is also what
+      # checkout gets and so what the image is stamped with.
+      - name: End-to-end test
+        run: e2e/run fax.frizzle.lol:e2e --expect-sha ${{ github.sha }}
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e
+
+      - name: Keep the printed page and the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.arch }}
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+
   build-and-push:
+    needs: [test, e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,44 +171,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up QEMU for multi-architecture builds
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to the Container registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - name: Install bazel (aqua.yaml)
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          aqua_version: v2.66.7
 
-      - name: Extract metadata (tags, labels) for Docker
+      - name: Cache Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          disk-cache: test # what the test job built
+          cache-save: false
+
+      - name: Download the digest of the tested image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-digest
+          path: /tmp/tested
+
+      - name: Build the image, the same as was tested
+        run: |
+          tools/ci/export-image.sh amd64 unused /dev/null --config=release --lockfile_mode=error > /tmp/digest
+          diff /tmp/tested/digest /tmp/digest
+
+      - name: Choose the tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ghcr.io/${{ github.repository }}
           tags: |
-            type=schedule
             type=ref,event=branch
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-            # Immutable, sortable tag (<UTC commit time>-<short sha>) for Flux image
-            # automation in austinpray/yui.ski; only for the default branch.
+            # Immutable, sortable tag (<UTC commit time>-<short sha>) for automatic
+            # deployment; only for the default branch.
             type=raw,value={{commit_date 'YYYYMMDDHHmmss'}}-{{sha}},enable={{is_default_branch}}
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Log in to the Container registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          target: production
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image
+        if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          args=()
+          while read -r image; do args+=(--tag "${image##*:}"); done <<< "$TAGS"
+          bazel run --config=release --lockfile_mode=error //:image.push -- "${args[@]}"

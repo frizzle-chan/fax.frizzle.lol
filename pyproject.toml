@@ -7,37 +7,46 @@ authors = [
 ]
 license = {text = "MIT"}
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = [
-    "discord-py (>=2.5.2,<3.0.0)",
-    "python-dotenv (>=1.0.1,<2.0.0)",
-    "cachetools (>=5.5.2,<6.0.0)",
-    "pillow (>=11.1.0,<12.0.0)",
-    "python-escpos (>=3.1,<4.0)",
-    "requests (>=2.32.3,<3.0.0)",
-    "arrow (>=1.3.0,<2.0.0)"
+    "discord-py>=2.7.1",
+    "python-dotenv>=1.2.4",
+    "cachetools>=8.0.5",
+    "pillow>=13.0.0",
+    "python-escpos>=3.1",
+    "requests>=2.34.2",
+    "arrow>=1.4.0",
+    "aiohttp>=3.14.5",
 ]
 
-[tool.poetry]
-packages = [{include = "fax_frizzle"}]
-package-mode = false
+# Bazel makes one virtualenv per group: `runtime` for the image, `dev` for the
+# tests. `uv sync` installs `dev`.
+[dependency-groups]
+runtime = ["fax-frizzle-lol"]
+dev = [
+    {include-group = "runtime"},
+    "flake8>=7.5.0",
+    "autopep8>=2.3.2",
+    "pre-commit>=4.7.0",
+    "isort>=9.0.2",
+    "flake8-bugbear>=26.12.23",
+    "mypy>=2.5.0",
+    "types-requests>=2.33.0.20261030",
+    "types-cachetools>=7.0.0.20260713",
+    "pytest>=9.2.0",
+    "pytest-regressions[image]>=3.1.1",
+]
 
+[tool.uv]
+# The bot runs from a checkout; it is never built or installed as a package.
+package = false
+# Dependency cooldown: ignore releases less than a day old.
+exclude-newer = "24 hours"
+# Below the pinned 0.14.0 because Dependabot ships an older uv (0.13.7).
+required-version = ">=0.13.5"
 
-[tool.poetry.group.dev.dependencies]
-flake8 = "^7.2.0"
-autopep8 = "^2.3.2"
-pre-commit = "^4.2.0"
-isort = "^6.0.1"
-flake8-bugbear = "^24.12.12"
-mypy = "^1.15.0"
-types-requests = "^2.32.0.20250328"
-types-cachetools = "^5.5.0.20240820"
-pytest = "^8.3.5"
-pytest-regressions = {extras = ["image"], version = "^2.7.0"}
-
-[build-system]
-requires = ["poetry-core>=2.0.0,<3.0.0"]
-build-backend = "poetry.core.masonry.api"
+[tool.pytest.ini_options]
+addopts = "--ignore=e2e"  # a project of its own
 
 [[tool.mypy.overrides]]
 module = ["escpos.*"]

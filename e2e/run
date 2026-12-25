@@ -1,0 +1,29 @@
+#!/bin/bash
+# End-to-end test of an image of the bot: e2e/run <image> [options]. See README.md.
+#   --baseline <image>    also compare its printed page with this image's
+#   --expect-sha <sha>    /healthz must report this commit
+#   --update-golden       make this image's page the reference (golden/page.png)
+# Anything else goes to pytest (-k, -x, ...). Needs uv, and podman or docker.
+set -euo pipefail
+
+usage() { sed -n '2,6s/^# //p' "$0" >&2; exit 2; }
+
+[[ $# -ge 1 && $1 != -* ]] || usage
+export E2E_IMAGE=$1
+shift
+args=()
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --baseline) export E2E_BASELINE=${2:?$(usage)}; shift 2 ;;
+        --expect-sha) export E2E_EXPECT_SHA=${2:?$(usage)}; shift 2 ;;
+        --update-golden) export E2E_UPDATE_GOLDEN=1; shift ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+
+# The fake printer and the relay to the fake Discord run in this one.
+export E2E_GATE_IMAGE=${E2E_GATE_IMAGE:-docker.io/library/python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b}
+
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+exec uv run --project "$here" --locked pytest -v -rs -p no:cacheprovider ${args[@]+"${args[@]}"}

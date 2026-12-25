@@ -1,0 +1,12 @@
+#!/bin/bash
+# Check the deployed bot: e2e/verify-live [--expect-sha SHA] [--wait MIN] [--print]
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# This machine's KUBECONFIG and the like, not in git
+if [[ -f $here/.env ]]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$here/.env"
+    set +a
+fi
+exec uv run --project "$here" --locked python "$here/verify_live.py" "$@"

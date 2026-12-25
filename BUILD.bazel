@@ -1,0 +1,159 @@
+load("@aspect_rules_py//py:defs.bzl", "py_image_layer", "py_library", "py_test")
+load("@aspect_rules_py//py/unstable:defs.bzl", "py_venv_binary")
+load("//tools/bazel:image.bzl", "app_image", "file_layer")
+load("//tools/bazel:python_tool.bzl", "python_tool_test")
+
+exports_files([
+    "pyproject.toml",
+    "uv.lock",
+])
+
+FONT = "@unifontex//file"
+
+# The names pytest looks for by default, so that no test file is left out here.
+TESTS = [
+    "fax_frizzle/**/*_test.py",
+    "fax_frizzle/**/test_*.py",
+]
+
+py_library(
+    name = "fax_frizzle",
+    srcs = glob(
+        ["fax_frizzle/**/*.py"],
+        exclude = TESTS,
+    ),
+    data = glob(["fax_frizzle/img/**"]),
+    imports = ["."],
+    deps = [
+        "@pypi//aiohttp",
+        "@pypi//arrow",
+        "@pypi//cachetools",
+        "@pypi//discord_py",
+        "@pypi//pillow",
+        "@pypi//python_escpos",
+        "@pypi//requests",
+    ],
+)
+
+py_venv_binary(
+    name = "bot",
+    srcs = ["bot.py"],
+    main = "bot.py",
+    venv = "runtime",
+    deps = [
+        ":fax_frizzle",
+        "@pypi//python_dotenv",
+    ],
+)
+
+# --- The image: ghcr.io/frizzle-chan/fax.frizzle.lol ---
+
+py_image_layer(
+    name = "layers",
+    binary = ":bot",
+    root = "/app/",
+    tags = ["manual"],  # built for Linux through :image
+)
+
+file_layer(
+    name = "font_layer",
+    src = FONT,
+    path = "/usr/share/fonts/truetype/unifontex/unifontex.ttf",
+)
+
+app_image(
+    name = "image",
+    base = "//tools/images/python:base",
+    entrypoint = ["/app/bot"],
+    env = {
+        "LANG": "C.UTF-8",
+        # `python` is the app's own, with its packages.
+        "PATH": "/app/bot.runfiles/_main/.bot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "PYTHONFAULTHANDLER": "1",
+        "PYTHONHASHSEED": "random",
+        "PYTHONUNBUFFERED": "1",
+    },
+    exposed_ports = ["8080/tcp"],  # /healthz
+    repository = "ghcr.io/frizzle-chan/fax.frizzle.lol",
+    source = "https://github.com/frizzle-chan/fax.frizzle.lol",
+    tars = [
+        ":font_layer",
+        ":layers",
+    ],
+    user = "1000:1000",
+    workdir = "/app",
+)
+
+# --- Tests: `bazel test //...` ---
+
+py_test(
+    name = "pytest",
+    srcs = glob(
+        TESTS,
+        allow_empty = True,  # each pattern may match nothing; pytest fails without tests
+    ),
+    data = [FONT] + glob(["fax_frizzle/render/engine_test/**"]),
+    env = {"UNIFONTEX_PATH": "$(rootpath %s)" % FONT},
+    pytest_main = True,
+    venv = "dev",
+    deps = [
+        ":fax_frizzle",
+        "@pypi//pytest",
+        "@pypi//pytest_regressions",
+        "@pypi//numpy",
+    ],
+)
+
+filegroup(
+    name = "python_files",
+    srcs = glob(["*.py", "fax_frizzle/**/*.py"]) + ["//tools:python_files"],
+)
+
+python_tool_test(
+    name = "flake8_test",
+    srcs = [":python_files"],
+    config = [".flake8"],
+    module = "flake8",
+    pass_srcs = True,
+    deps = [
+        "@pypi//flake8",
+        "@pypi//flake8_bugbear",
+    ],
+)
+
+python_tool_test(
+    name = "isort_test",
+    srcs = [":python_files"],
+    args = ["--check", "--diff"],
+    config = [".editorconfig"],
+    module = "isort",
+    pass_srcs = True,
+    deps = ["@pypi//isort"],
+)
+
+python_tool_test(
+    name = "autopep8_test",
+    srcs = [":python_files"],
+    args = ["--diff", "--exit-code"],
+    config = [".flake8", "pyproject.toml"],
+    module = "autopep8",
+    pass_srcs = True,
+    deps = ["@pypi//autopep8"],
+)
+
+python_tool_test(
+    name = "mypy_test",
+    srcs = [":python_files"],
+    args = ["--cache-dir=/dev/null"],
+    config = ["pyproject.toml"],
+    module = "mypy",
+    pass_srcs = True,
+    deps = [
+        ":fax_frizzle",
+        "@pypi//mypy",
+        "@pypi//pytest",
+        "@pypi//python_dotenv",
+        "@pypi//types_cachetools",
+        "@pypi//types_requests",
+    ],
+)
